@@ -1,0 +1,44 @@
+name: Build v2.x portable app
+
+on:
+  push:
+    branches: [v2.x, fix/tray-icon-refresh]
+  pull_request:
+    branches: [v2.x]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Check .NET Framework 4.7.2 targeting pack
+        shell: pwsh
+        run: |
+          $reference = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2\mscorlib.dll"
+          if (!(Test-Path $reference)) {
+            $installer = "$env:RUNNER_TEMP\net472-devpack.exe"
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=874338' -OutFile $installer
+            $signature = Get-AuthenticodeSignature $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation,') {
+              throw 'Invalid Microsoft Developer Pack signature.'
+            }
+            $process = Start-Process $installer -ArgumentList '/quiet','/norestart' -Wait -PassThru
+            if ($process.ExitCode -notin 0,3010 -or !(Test-Path $reference)) {
+              throw "Missing .NET Framework 4.7.2 references after setup (exit $($process.ExitCode))."
+            }
+          }
+      - name: Build unsigned Release
+        run: msbuild Source/WindowsVirtualDesktopHelper.csproj /m /p:Configuration=Release /p:Platform=AnyCPU /p:LangVersion=7.3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WindowsVirtualDesktopHelper-v2-portable
+          if-no-files-found: error
+          path: |
+            Source/bin/Release/WindowsVirtualDesktopHelper.exe
+            Source/bin/Release/WindowsVirtualDesktopHelper.exe.config
